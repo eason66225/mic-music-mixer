@@ -364,6 +364,13 @@ class Engine:
                 pass
         self.streams = []
 
+    def _vc_audio(self, x):
+        """變聲服務每次回傳一整段（so-vits 約 0.16 秒、RVC 約 0.12 秒）；緩衝目標跟著段長調整，延遲才不會多等"""
+        want = len(x) + int(RATE * 0.06)            # 一段 + 60 ms 餘裕，偶爾處理慢一點也不會斷音
+        if self.vc_fifo.target != want:
+            self.vc_fifo.target = want
+        self.vc_fifo.push(x)
+
     def _agc(self, x):
         """麥克風自動音量：講話時把音量拉到約 -20 dB，安靜時維持原本的放大倍數（不會把雜音放大）。"""
         rms_db = 20 * np.log10(float(np.sqrt(np.mean(x * x))) + 1e-9)
@@ -1048,7 +1055,7 @@ class App:
             if e.vc:
                 e.vc.stop()
             e.vc_fifo.clear()
-            e.vc = VoiceClient(VOICE_DIR, e.vc_fifo.push)
+            e.vc = VoiceClient(VOICE_DIR, e._vc_audio)
             e.vc.pitch = self._pitch()
         if on:
             e.vc_fifo.clear()

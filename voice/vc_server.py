@@ -46,7 +46,11 @@ def main():
 
     try:
         import numpy as np
-        from realtime_vc import StreamVC, BLOCK
+        here = os.path.dirname(os.path.abspath(__file__))
+        if os.path.exists(os.path.join(here, "rvc", "model.pth")) and os.environ.get("MICMIXER_VC") != "sovits":
+            from realtime_rvc import StreamVC, BLOCK      # RVC：延遲較低（約 0.25 秒）
+        else:
+            from realtime_vc import StreamVC, BLOCK       # so-vits 4.0（約 0.6 秒）
         vc = StreamVC()
     except Exception:
         msg = traceback.format_exc().encode("utf-8")

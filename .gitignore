@@ -7,3 +7,7 @@ dist/
 voice/venv/
 voice/logs/
 voice/hubert/content-vec-best/
+voice/rvc/assets/
+voice/rvc/model.pth
+voice/rvc/index_feats.npy
+語音樣本/
