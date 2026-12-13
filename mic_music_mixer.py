@@ -307,7 +307,9 @@ class Engine:
         self.mic_fifo, self.pc_fifo, self.mon_fifo = Fifo(), Fifo(), Fifo()
         self.vc, self.vc_on = None, False
         self.vc_monitor = False                     # 耳機也聽得到自己的聲音（變聲開著時是變聲後的聲音）
-        self.vc_fifo = Fifo(target=int(RATE * 0.2), cap=int(RATE * 0.7))   # 變聲結果是一段一段回來的，多留一點緩衝
+        self.vc_fifo = Fifo(target=int(RATE * 0.2), cap=int(RATE * 0.7))
+        self.agc_gain, self.agc_noise = 1.0, -70.0
+        self.agc_gate, self.agc_hang = 1.0, 0       # 沒講話時把放大後的雜音壓低  # 麥克風自動音量（有些耳機麥克風非常小聲）   # 變聲結果是一段一段回來的，多留一點緩衝
         self.streams = []
         self.capture = None
         self.level = self.pc_level = 0.0
@@ -362,11 +364,36 @@ class Engine:
                 pass
         self.streams = []
 
+    def _agc(self, x):
+        """麥克風自動音量：講話時把音量拉到約 -20 dB，安靜時維持原本的放大倍數（不會把雜音放大）。"""
+        rms_db = 20 * np.log10(float(np.sqrt(np.mean(x * x))) + 1e-9)
+        self.agc_noise = min(rms_db, self.agc_noise + 0.05)          # 背景雜音：立即往下、慢慢往上追
+        g0 = self.agc_gain
+        speaking = rms_db > max(self.agc_noise + 10, -75)
+        if speaking:
+            want = 10 ** (min(max(-20 - rms_db, 0), 40) / 20)        # 最多放大 40 dB，不縮小
+            g1 = g0 + (want - g0) * (0.3 if want < g0 else 0.04)
+            self.agc_hang = 30                                       # 講完再保持約 0.35 秒，不切掉字尾
+        else:
+            g1 = g0
+            self.agc_hang = max(self.agc_hang - 1, 0)
+        gate0 = self.agc_gate                                        # 安靜時壓低 26 dB（開門快、關門慢）
+        gate1 = 1.0 if self.agc_hang else max(gate0 * 0.93, 0.05)
+        if speaking:
+            gate1 = min(1.0, gate0 + 0.5)
+        self.agc_gate = gate1
+        g0, g1 = g0 * gate0, g1 * gate1
+        peak = float(np.abs(x).max()) * g1
+        if peak > 0.9:                                               # 不要爆音
+            g1 *= 0.9 / peak
+        self.agc_gain = g1 / gate1
+        return x * np.linspace(g0, g1, len(x), dtype=np.float32)
+
     def _mic_cb(self, indata, frames, t, status):
         x = indata[:, 0]
-        self.mic_fifo.push(x)
+        self.mic_fifo.push(self._agc(x))
         if self.vc_on and self.vc:
-            self.vc.send(x)
+            self.vc.send(x)                         # 變聲服務自己有自動音量，送原始聲音
 
     @property
     def running(self):
