@@ -306,7 +306,7 @@ class Engine:
         self.music_on = True
         self.mic_fifo, self.pc_fifo, self.mon_fifo = Fifo(), Fifo(), Fifo()
         self.vc, self.vc_on = None, False
-        self.vc_monitor = False                     # 耳機也聽得到自己變聲後的聲音
+        self.vc_monitor = False                     # 耳機也聽得到自己的聲音（變聲開著時是變聲後的聲音）
         self.vc_fifo = Fifo(target=int(RATE * 0.2), cap=int(RATE * 0.7))   # 變聲結果是一段一段回來的，多留一點緩衝
         self.streams = []
         self.capture = None
@@ -408,8 +408,8 @@ class Engine:
         mic = self.mic_fifo.pull(frames)
         if self.vc_on:                              # 變聲開啟：送出變聲後的聲音（模型還沒好時先靜音，不會漏出原聲）
             mic = self.vc_fifo.pull(frames) if (self.vc and self.vc.ready) else mic * 0
-        # 監聽：音樂檔（YouTube 你本來就聽得到）＋ 勾選時加上自己的變聲
-        self.mon_fifo.push(file_audio + mic if (self.vc_on and self.vc_monitor) else file_audio)
+        # 監聽：音樂檔（YouTube 你本來就聽得到）＋ 勾選時加上自己的聲音（變聲開著就是變聲後的）
+        self.mon_fifo.push(file_audio + mic if self.vc_monitor else file_audio)
         if not self.music_on:
             pc[:] = 0
             file_audio = file_audio * 0
@@ -559,7 +559,7 @@ class App:
                     command=self._pitch_changed).pack(side="left", padx=4)
         ttk.Label(vrow, text="半音（男生 0，女生約 -12）", foreground="#555").pack(side="left")
         self.vcmon_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(vrow, text="耳機聽自己的變聲", variable=self.vcmon_var,
+        ttk.Checkbutton(vrow, text="耳機聽自己的聲音", variable=self.vcmon_var,
                         command=lambda: setattr(self.engine, "vc_monitor", self.vcmon_var.get())).pack(side="left", padx=(12, 0))
         self.vc_status = ttk.Label(keys, text="", foreground="#555")
         self.vc_status.pack(anchor="w", padx=6)
