@@ -1,0 +1,10 @@
+# 先裝 GPU 版 PyTorch：
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+numpy
+scipy
+librosa
+soundfile
+praat-parselmouth
+scikit-learn
+transformers
+matplotlib
