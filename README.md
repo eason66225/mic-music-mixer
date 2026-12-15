@@ -74,7 +74,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "麥克風音樂�
 
 ## 即時變聲的安裝（選用）
 
-變聲的模型與執行環境很大（約 5.6 GB），不包含在這個 repo 裡。混音器會到 `%USERPROFILE%\Documents\MicMixerVoice` 找它：
+變聲的執行環境很大（約 5.6 GB），要自己建立；**所有模型都打包在 [Release](../../releases/tag/v1.0) 的 `MicMixerVoice_models.zip`（約 1.4 GB）**。混音器會到 `%USERPROFILE%\Documents\MicMixerVoice` 找它：
 
 1. 把 [`voice/`](voice) 資料夾的內容複製到 `Documents\MicMixerVoice`
 2. 在該資料夾建立 Python 環境並安裝套件：
@@ -83,8 +83,10 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "麥克風音樂�
    venv\Scripts\python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
    venv\Scripts\python -m pip install -r requirements.txt
    ```
-3. 放入模型檔（RVC，預設）：
-   - `rvc/model.pth`：RVC v2 48k 的聲音模型（訓練完的 `assets/weights/*.pth`）
+3. 下載 Release 的 `MicMixerVoice_models.zip`，解壓縮到 `Documents\MicMixerVoice`（裡面的 `說明.txt` 有每個檔案的 SHA-256）。壓縮檔包含下面全部的模型；習主席與 kiki 的 RVC 模型也直接放在 repo 的 [`voice/rvc/`](voice/rvc)。
+
+   模型檔說明（RVC，預設）：
+   - `rvc/model.pth`：習主席，RVC v2 48k（來源見 [`voice/rvc/習主席模型來源.md`](voice/rvc/習主席模型來源.md)；僅供私人使用）
    - `rvc/index_feats.npy`：特徵檢索用（從訓練時的 3_feature768 取 10000 個 KMeans 中心，float16，形狀 N×768）
    - `rvc/assets/hubert_base/`、`rvc/assets/rmvpe/rmvpe.pt`：來自 [RVC-Project](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) 的預訓練檔
 
