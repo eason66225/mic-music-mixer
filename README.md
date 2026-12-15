@@ -76,6 +76,20 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "麥克風音樂�
 
 變聲的執行環境很大（約 5.6 GB），要自己建立；**所有模型都打包在 [Release](../../releases/tag/v1.0) 的 `MicMixerVoice_models.zip`（約 1.4 GB）**。混音器會到 `%USERPROFILE%\Documents\MicMixerVoice` 找它：
 
+### 一鍵安裝（推薦）
+
+需要 NVIDIA 顯示卡、約 8 GB 空間。下載這個 repo（綠色 **Code → Download ZIP**）並解壓縮，雙擊 **`安裝變聲.bat`**。它會：
+
+1. 檢查顯示卡與 Python 3.10～3.13（沒有的話可用 winget 安裝 Python 3.13）
+2. 把 `voice/` 的程式放到 `文件\MicMixerVoice`
+3. 建立 Python 環境，安裝 GPU 版 PyTorch 等套件（約 5 GB）
+4. 下載 Release 的模型包並檢查 SHA-256 後解壓縮
+5. 試載入習主席與 kiki 模型；桌面沒有混音器的話順便下載
+
+中途斷掉再執行一次即可，完成的步驟會跳過。也可以在 PowerShell 執行 `install_voice.ps1 -Target <資料夾>` 裝到別的地方（混音器只會找 `文件\MicMixerVoice`）。
+
+### 手動安裝
+
 1. 把 [`voice/`](voice) 資料夾的內容複製到 `Documents\MicMixerVoice`
 2. 在該資料夾建立 Python 環境並安裝套件：
    ```powershell
@@ -86,7 +100,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "麥克風音樂�
 3. 下載 Release 的 `MicMixerVoice_models.zip`，解壓縮到 `Documents\MicMixerVoice`（裡面的 `說明.txt` 有每個檔案的 SHA-256）。壓縮檔包含下面全部的模型；習主席與 kiki 的 RVC 模型也直接放在 repo 的 [`voice/rvc/`](voice/rvc)。
 
    模型檔說明（RVC，預設）：
-   - `rvc/model.pth`：習主席，RVC v2 48k（來源見 [`voice/rvc/習主席模型來源.md`](voice/rvc/習主席模型來源.md)；僅供私人使用）
+   - `rvc/model.pth`：習主席，RVC v2 48k（來源見 [`voice/rvc/習主席模型來源.md`](voice/rvc/習主席模型來源.md)）
    - `rvc/index_feats.npy`：特徵檢索用（從訓練時的 3_feature768 取 10000 個 KMeans 中心，float16，形狀 N×768）
    - `rvc/assets/hubert_base/`、`rvc/assets/rmvpe/rmvpe.pt`：來自 [RVC-Project](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) 的預訓練檔
 
