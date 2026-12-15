@@ -88,7 +88,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "麥克風音樂�
    - `rvc/index_feats.npy`：特徵檢索用（從訓練時的 3_feature768 取 10000 個 KMeans 中心，float16，形狀 N×768）
    - `rvc/assets/hubert_base/`、`rvc/assets/rmvpe/rmvpe.pt`：來自 [RVC-Project](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) 的預訓練檔
 
-   - 女聲（選用）：`rvc/voices/kiki/model.pth`（RVC 官方示範聲音 kikiV1，取自 [licyk/rvc-model](https://huggingface.co/licyk/rvc-model)，原出處 [lj1995/VoiceConversionWebUI](https://huggingface.co/lj1995/VoiceConversionWebUI)）＋ `index_feats.npy`（由官方 .index 轉成 10000 個特徵中心）
+   - 女聲（選用，**已附在 repo 的 [`voice/rvc/voices/kiki/`](voice/rvc/voices/kiki/)**，來源與授權見該資料夾的 [`來源.md`](voice/rvc/voices/kiki/來源.md)）：`rvc/voices/kiki/model.pth`（RVC 官方示範聲音 kikiV1，取自 [licyk/rvc-model](https://huggingface.co/licyk/rvc-model)，原出處 [lj1995/VoiceConversionWebUI](https://huggingface.co/lj1995/VoiceConversionWebUI)）＋ `index_feats.npy`（由官方 .index 轉成 10000 個特徵中心）
 
    或使用 so-vits-svc 4.0（沒有 `rvc/model.pth`，或設環境變數 `MICMIXER_VC=sovits` 時）：
    - `logs/44k/G_40000.pth`、`logs/44k/kmeans_10000.pt`：so-vits-svc 4.0 的聲音模型（`spk` 名稱需與 `configs/config.json` 一致）
