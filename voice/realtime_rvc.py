@@ -26,7 +26,7 @@ for _n in ("numba", "matplotlib", "httpx", "urllib3", "transformers"):
     logging.getLogger(_n).setLevel(logging.WARNING)
 
 from transformers import HubertModel  # noqa: E402
-from infer.module.models import SynthesizerTrnMs768NSFsid  # noqa: E402
+from infer.module.models import SynthesizerTrnMs256NSFsid, SynthesizerTrnMs768NSFsid  # noqa: E402
 from infer.rmvpe import RMVPE  # noqa: E402
 
 SR = 44100
@@ -57,7 +57,8 @@ class StreamVC:
         cpt = torch.load(os.path.join(RVC, model), map_location="cpu", weights_only=True)
         cfg = cpt["config"]
         cfg[-3] = cpt["weight"]["emb_g.weight"].shape[0]
-        net = SynthesizerTrnMs768NSFsid(*cfg, is_half=self.half)
+        self.v1 = cpt.get("version", "v1") == "v1"             # v1：256 維特徵（HuBERT 第 9 層＋final_proj）；v2：768 維
+        net = (SynthesizerTrnMs256NSFsid if self.v1 else SynthesizerTrnMs768NSFsid)(*cfg, is_half=self.half)
         del net.enc_q
         net.load_state_dict(cpt["weight"], strict=False)
         net.eval().to(self.dev)
@@ -94,7 +95,11 @@ class StreamVC:
         w = torch.from_numpy(wav).to(self.dev)
         w16 = AF.resample(w, SR, 16000)                         # N*160 個取樣
         p_len = w16.shape[0] // 160
-        feats = self.hubert(input_values=w16.to(dt)[None]).last_hidden_state   # (1, ~p_len/2, 768)
+        if self.v1:
+            hs = self.hubert(input_values=w16.to(dt)[None], output_hidden_states=True).hidden_states[9]
+            feats = self.hubert.final_proj(hs)                  # (1, ~p_len/2, 256)
+        else:
+            feats = self.hubert(input_values=w16.to(dt)[None]).last_hidden_state   # (1, ~p_len/2, 768)
         feats = torch.cat((feats, feats[:, -1:, :]), 1)
         if self.index is not None and self.index_rate > 0:     # 換成訓練資料裡最接近的特徵（音色更像）
             skip = (N - RET - LOOK) // 2

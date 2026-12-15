@@ -24,6 +24,7 @@ import subprocess
 import queue
 import ctypes
 import threading
+import time
 import winsound
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -41,6 +42,8 @@ AUDIO_EXT = (".mp3", ".wav", ".flac", ".ogg", ".aiff", ".aif")
 STEAM_MIC_SINK = "Speakers (Steam Streaming Microphone Wave)"   # 必須用 WDM-KS 直寫，否則會變音
 SETTINGS = os.path.join(os.path.expanduser("~"), ".mic_music_mixer.json")
 VOICE_DIR = os.path.join(os.path.expanduser("~"), "Documents", "MicMixerVoice")   # 變聲模型與執行環境
+VOICES = [("習主席", "xi"), ("女聲 kiki", "kiki")]          # （顯示名稱, 模型名稱：xi＝rvc/model.pth，其他＝rvc/voices/<名稱>/）
+VOICE_PITCH = {"xi": 0, "kiki": 12}                         # 各聲音預設變調（男生用女聲要升約 12 個半音）
 
 SOURCES = [("Google Chrome", "chrome.exe"), ("Microsoft Edge", "msedge.exe"),
            ("Firefox", "firefox.exe"), ("Brave", "brave.exe"), ("Opera", "opera.exe"),
@@ -181,8 +184,8 @@ class Hotkeys(threading.Thread):
 class VoiceClient:
     """在背景啟動變聲服務（MicMixerVoice 資料夾裡的 vc_server.py），用本機連線傳送麥克風聲音、收回變聲後的聲音"""
 
-    def __init__(self, folder, on_audio):
-        self.folder, self.on_audio = folder, on_audio
+    def __init__(self, folder, on_audio, voice="xi"):
+        self.folder, self.on_audio, self.voice = folder, on_audio, voice
         self.status, self.ready, self.alive = "啟動變聲服務中…", False, True
         self.sock = self.proc = None
         self.pitch = 0.0
@@ -200,7 +203,7 @@ class VoiceClient:
             port = t.getsockname()[1]
         try:
             log = open(os.path.join(self.folder, "vc_server.log"), "w", encoding="utf-8")
-            self.proc = subprocess.Popen([py, script, str(port)], cwd=self.folder, stdout=log, stderr=log,
+            self.proc = subprocess.Popen([py, script, str(port), self.voice], cwd=self.folder, stdout=log, stderr=log,
                                          stdin=subprocess.DEVNULL, creationflags=0x08000000)   # 不開視窗
         except Exception as e:
             self.status = f"✖ 無法啟動變聲服務：{e}"
@@ -313,6 +316,7 @@ class Engine:
         self.streams = []
         self.capture = None
         self.level = self.pc_level = 0.0
+        self.diag = {"mic": 0.0, "agc": 0.0, "vc": 0.0, "mon": 0.0, "mon_calls": 0}   # 診斷用：各階段最大音量
 
     def start(self, mic_dev, mon_dev, source_exe):
         self.stop()
@@ -398,7 +402,11 @@ class Engine:
 
     def _mic_cb(self, indata, frames, t, status):
         x = indata[:, 0]
-        self.mic_fifo.push(self._agc(x))
+        y = self._agc(x)
+        d = self.diag
+        d["mic"] = max(d["mic"], float(np.abs(x).max()))
+        d["agc"] = max(d["agc"], float(np.abs(y).max()))
+        self.mic_fifo.push(y)
         if self.vc_on and self.vc:
             self.vc.send(x)                         # 變聲服務自己有自動音量，送原始聲音
 
@@ -443,6 +451,8 @@ class Engine:
         if self.vc_on:                              # 變聲開啟：送出變聲後的聲音（模型還沒好時先靜音，不會漏出原聲）
             mic = self.vc_fifo.pull(frames) if (self.vc and self.vc.ready) else mic * 0
         # 監聽：音樂檔（YouTube 你本來就聽得到）＋ 勾選時加上自己的聲音（變聲開著就是變聲後的）
+        if self.vc_on:
+            self.diag["vc"] = max(self.diag["vc"], float(np.abs(mic).max()))
         self.mon_fifo.push(file_audio + mic if self.vc_monitor else file_audio)
         if not self.music_on:
             pc[:] = 0
@@ -461,7 +471,10 @@ class Engine:
         self.level = float(np.abs(mix).max())
 
     def _mon_cb(self, outdata, frames, t, status):
-        outdata[:, 0] = self.mon_fifo.pull(frames) * self.vol["monitor"]
+        out = self.mon_fifo.pull(frames) * self.vol["monitor"]
+        outdata[:, 0] = out
+        self.diag["mon"] = max(self.diag["mon"], float(np.abs(out).max()))
+        self.diag["mon_calls"] += 1
 
 
 # ---------------------------------------------------------------- 介面
@@ -585,18 +598,26 @@ class App:
         vrow = ttk.Frame(keys)
         vrow.pack(fill="x", padx=6, pady=(0, 4))
         self.vc_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(vrow, text="即時變聲（習主席）", variable=self.vc_var,
+        ttk.Checkbutton(vrow, text="即時變聲", variable=self.vc_var,
                         command=lambda: self.set_vc(self.vc_var.get())).pack(side="left")
+        self.voice = c.get("vc_voice", "xi") if c.get("vc_voice") in dict((v, n) for n, v in VOICES) else "xi"
+        self.vc_pitches = {**VOICE_PITCH, "xi": int(c.get("vc_pitch", 0)), **c.get("vc_pitches", {})}
+        self.voice_var = tk.StringVar(value=next(n for n, v in VOICES if v == self.voice))
+        vbox = ttk.Combobox(vrow, values=[n for n, _ in VOICES], textvariable=self.voice_var, state="readonly", width=9)
+        vbox.pack(side="left", padx=(4, 0))
+        vbox.bind("<<ComboboxSelected>>", lambda _e: self._voice_changed())
         ttk.Label(vrow, text="　變調").pack(side="left")
-        self.pitch_var = tk.IntVar(value=int(c.get("vc_pitch", 0)))
+        self.pitch_var = tk.IntVar(value=self.vc_pitches.get(self.voice, 0))
         ttk.Spinbox(vrow, from_=-24, to=24, width=4, textvariable=self.pitch_var,
                     command=self._pitch_changed).pack(side="left", padx=4)
-        ttk.Label(vrow, text="半音（男生 0，女生約 -12）", foreground="#555").pack(side="left")
+        ttk.Label(vrow, text="半音", foreground="#555").pack(side="left")
         self.vcmon_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(vrow, text="耳機聽自己的聲音", variable=self.vcmon_var,
                         command=lambda: setattr(self.engine, "vc_monitor", self.vcmon_var.get())).pack(side="left", padx=(12, 0))
         self.vc_status = ttk.Label(keys, text="", foreground="#555")
         self.vc_status.pack(anchor="w", padx=6)
+        self.diag_lbl = ttk.Label(keys, text="", foreground="#555")     # 監聽診斷：每一關的音量
+        self.diag_lbl.pack(anchor="w", padx=6)
         ttk.Label(keys, foreground="#555",
                   text="Discord / 遊戲的輸入裝置請選：麥克風 (Steam Streaming Microphone)").pack(anchor="w", padx=6)
 
@@ -761,6 +782,9 @@ class App:
                "pc": s["pc"].get(), "file": s["file"].get(), "mic_vol": s["mic"].get(),
                "monitor_vol": s["monitor"].get(), "folder": self.folder, "files": self.extra_files,
                "slots": self.slots, "geometry": self._geometry(), "vc_pitch": self._pitch()}
+        if hasattr(self, "vc_pitches"):                 # 每個聲音各自記住變調
+            pitches = {**self.vc_pitches, self.voice: self._pitch()}
+            cfg.update(vc_pitch=pitches.get("xi", 0), vc_voice=self.voice, vc_pitches=pitches)
         try:
             with open(SETTINGS, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False)
@@ -1008,6 +1032,23 @@ class App:
         self.seeking = False
 
     # ---------- 定時更新
+    def _diag_update(self):
+        e = self.engine
+        d, e.diag = e.diag, {"mic": 0.0, "agc": 0.0, "vc": 0.0, "mon": 0.0, "mon_calls": 0}
+        db = lambda v: f"{20 * np.log10(v):.0f}dB" if v > 1e-5 else "無聲"
+        parts = [f"麥克風 {db(d['mic'])}", f"放大後 {db(d['agc'])}"]
+        if e.vc_on:
+            parts.append(f"變聲 {db(d['vc'])}")
+        mon = f"耳機 {db(d['mon'])}" if d["mon_calls"] else "耳機 沒有在播放"
+        parts.append(mon)
+        txt = "監聽檢查：" + " → ".join(parts) + ("" if e.vc_monitor else "（未勾聽自己的聲音）")
+        self.diag_lbl.config(text=txt if e.running else "")
+        try:
+            with open(os.path.join(os.path.expanduser("~"), ".mic_music_mixer_diag.log"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%H:%M:%S ") + txt + f" | mic_fifo欠 {e.mic_fifo.underruns} mon_fifo欠 {e.mon_fifo.underruns} vc_fifo欠 {e.vc_fifo.underruns}\n")
+        except OSError:
+            pass
+
     def _tick(self):
         while not self.hk_queue.empty():
             self._handle(self.hk_queue.get())
@@ -1028,9 +1069,11 @@ class App:
         if e.vc:
             st = e.vc.status
             if e.vc.ready:
-                st = "🗣 變聲中（延遲約 0.6 秒）" if e.vc_on else "變聲已關閉（模型保持載入，下次開啟不用等）"
+                st = "🗣 變聲中" if e.vc_on else "變聲已關閉（模型保持載入，下次開啟不用等）"
             self.vc_status.config(text=st, foreground="#c00" if e.vc.failed else "#555")
         self._dev_tick = getattr(self, "_dev_tick", 0) + 1
+        if self._dev_tick % 10 == 0:                      # 每 1 秒更新診斷（麥克風→自動音量→變聲→耳機）
+            self._diag_update()
         if self._dev_tick % 20 == 0:                      # 每 2 秒看一次有沒有插拔裝置
             n = self._device_count()
             if getattr(self, "_last_dev_count", None) is None:
@@ -1055,7 +1098,7 @@ class App:
             if e.vc:
                 e.vc.stop()
             e.vc_fifo.clear()
-            e.vc = VoiceClient(VOICE_DIR, e._vc_audio)
+            e.vc = VoiceClient(VOICE_DIR, e._vc_audio, self.voice)
             e.vc.pitch = self._pitch()
         if on:
             e.vc_fifo.clear()
@@ -1068,7 +1111,23 @@ class App:
         except (tk.TclError, ValueError):
             return 0
 
+    def _voice_changed(self):
+        new = dict(VOICES)[self.voice_var.get()]
+        if new == self.voice:
+            return
+        self.vc_pitches[self.voice] = self._pitch()
+        self.voice = new
+        self.pitch_var.set(self.vc_pitches.get(new, VOICE_PITCH.get(new, 0)))
+        e = self.engine
+        if e.vc:                                     # 換聲音要重新載入模型（約 10 秒，載入時先靜音）
+            e.vc.stop()
+            e.vc = None
+        if e.vc_on:
+            self.set_vc(True)
+        self.save_settings()
+
     def _pitch_changed(self):
+        self.vc_pitches[self.voice] = self._pitch()
         if self.engine.vc:
             self.engine.vc.set_pitch(self._pitch())
         self.save_settings()

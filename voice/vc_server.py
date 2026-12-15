@@ -18,6 +18,7 @@ import threading
 import traceback
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 47391
+VOICE = sys.argv[2] if len(sys.argv) > 2 else "xi"      # xi＝習主席（rvc/model.pth）；其他＝rvc/voices/<名稱>/
 
 
 def recv_exact(conn, n):
@@ -47,11 +48,18 @@ def main():
     try:
         import numpy as np
         here = os.path.dirname(os.path.abspath(__file__))
-        if os.path.exists(os.path.join(here, "rvc", "model.pth")) and os.environ.get("MICMIXER_VC") != "sovits":
-            from realtime_rvc import StreamVC, BLOCK      # RVC：延遲較低（約 0.25 秒）
+        if VOICE != "xi":                                 # 其他 RVC 聲音（例如女聲 kiki）
+            d = os.path.join("voices", VOICE)
+            if not os.path.exists(os.path.join(here, "rvc", d, "model.pth")):
+                raise FileNotFoundError(f"找不到聲音模型 rvc/{d}/model.pth")
+            from realtime_rvc import StreamVC, BLOCK
+            vc = StreamVC(os.path.join(d, "model.pth"), os.path.join(d, "index_feats.npy"))
+        elif os.path.exists(os.path.join(here, "rvc", "model.pth")) and os.environ.get("MICMIXER_VC") != "sovits":
+            from realtime_rvc import StreamVC, BLOCK      # RVC：延遲較低（約 0.3 秒）
+            vc = StreamVC()
         else:
             from realtime_vc import StreamVC, BLOCK       # so-vits 4.0（約 0.6 秒）
-        vc = StreamVC()
+            vc = StreamVC()
     except Exception:
         msg = traceback.format_exc().encode("utf-8")
         send(b"E" + struct.pack("<I", len(msg)) + msg)
