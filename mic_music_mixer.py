@@ -464,7 +464,10 @@ class Engine:
         peak = float(np.abs(mix).max())
         target = min(1.0, 0.89 / peak) if peak > 0 else 1.0
         new_gain = target if target < self.gain else self.gain + (target - self.gain) * 0.02
-        mix *= np.linspace(self.gain, new_gain, frames, dtype=np.float32)
+        if target < self.gain:                      # 突然變大聲：整段立刻壓下（漸變的話段落開頭會先破音）
+            mix *= new_gain
+        else:
+            mix *= np.linspace(self.gain, new_gain, frames, dtype=np.float32)
         self.gain = new_gain
         np.clip(mix, -1.0, 1.0, out=mix)
         outdata[:, 0] = mix

@@ -69,6 +69,7 @@ class StreamVC:
         idx = os.path.join(RVC, index)
         self.index = torch.from_numpy(np.load(idx)).to(self.dev, dt) if os.path.exists(idx) else None
         self.index_rate = 0.5       # 0 = 只用自己的特徵；越高越像訓練資料的音色，但咬字可能變糊
+        self.rms_mix = 0.25         # 輸出音量跟著輸入走的程度（和 RVC 官方即時版相同）：0＝完全跟輸入，1＝用模型自己的音量
         self.pitch = 0.0
         self.target_db = -20.0
         self.max_gain_db = 30.0
@@ -131,6 +132,17 @@ class StreamVC:
         out = AF.resample(out, self.tgt_sr, SR)
         return out.cpu().numpy()[:RET * ZC]
 
+    def _match_level(self, out):
+        """每 10 ms 讓輸出音量跟著輸入走：沒講話時輸入很小，模型亂生的雜音也會被壓下去"""
+        start = (N - RET - LOOK) * ZC
+        src = self.hist[start:start + RET * ZC].reshape(RET, ZC)
+        dst = out[:RET * ZC].reshape(RET, ZC)
+        r_in = np.sqrt(np.mean(src ** 2, 1)) + 1e-6
+        r_out = np.sqrt(np.mean(dst ** 2, 1)) + 1e-6
+        g = np.minimum((r_in / r_out) ** (1 - self.rms_mix), 4.0)
+        g = np.interp(np.arange(RET * ZC), np.arange(RET) * ZC + ZC / 2, g)
+        return (out[:RET * ZC] * g).astype(np.float32)
+
     def process(self, block):
         """輸入 BLOCK 個取樣（44.1kHz 單聲道 float32），回傳 BLOCK 個轉換後的取樣"""
         assert len(block) == BLOCK
@@ -153,6 +165,7 @@ class StreamVC:
             out = self._convert(self.hist)
             if len(out) < RET * ZC:
                 out = np.pad(out, (0, RET * ZC - len(out)))
+            out = self._match_level(out)
         tail = self.tail[:FADE]
         if np.any(tail):
             seg = out[:FADE + SEARCH]
@@ -163,6 +176,10 @@ class StreamVC:
             k = 0
         res = out[k:k + BLOCK].copy()
         res[:FADE] = res[:FADE] * self.fade_in + tail * self.fade_out
+        a = np.abs(res)                                     # 柔性限幅：0.7 以上平滑壓縮，最高不超過 0.95，不會破音
+        over = a > 0.7
+        if over.any():
+            res[over] = np.sign(res[over]) * (0.7 + 0.25 * np.tanh((a[over] - 0.7) / 0.25))
         self.tail = out[k + BLOCK:k + BLOCK + FADE + SEARCH]
         if len(self.tail) < FADE + SEARCH:
             self.tail = np.pad(self.tail, (0, FADE + SEARCH - len(self.tail)))
