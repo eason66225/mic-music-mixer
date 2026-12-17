@@ -74,6 +74,7 @@ class StreamVC:
         self.target_db = -20.0
         self.max_gain_db = 30.0
         self.use_agc = True
+        self.min_speech_frames = 3  # 連續 30 ms「夠大聲又有音高」才算講話（鍵盤、風扇沒有音高）
         self.reset()
         self.fade_in = (np.sin(np.linspace(0, np.pi / 2, FADE, dtype=np.float32)) ** 2)
         self.fade_out = 1.0 - self.fade_in
@@ -86,6 +87,9 @@ class StreamVC:
         self.gain_db = 0.0
         self.noise_db = -70.0
         self.hang = 0
+        self.run = 0                                # 連續「夠大聲」的 10 ms 音框數（可跨段）
+        self.fbuf = np.full(150, -90.0)             # 最近 150 個沒有音高的 10 ms 音框音量，用來估背景雜音
+        self.vprev = np.zeros(3 * ZC)               # 判斷有沒有音高時，需要前一段尾巴 30 ms
         self.hist = np.zeros(N * ZC, np.float32)
         self.f0_cache = np.zeros(N, np.float32)    # 音高只算最新的一小段，舊的沿用（和 RVC 官方即時版相同）
         self.tail = np.zeros(FADE + SEARCH, np.float32)
@@ -132,6 +136,20 @@ class StreamVC:
         out = AF.resample(out, self.tgt_sr, SR)
         return out.cpu().numpy()[:RET * ZC]
 
+    def _voiced(self, block):
+        """每 10 ms 判斷有沒有音高（70～400 Hz 的週期性）。人聲有，鍵盤聲、風扇聲沒有。"""
+        x = np.concatenate([self.vprev, block])
+        self.vprev = block[-len(self.vprev):].copy()
+        n = len(block) // ZC
+        idx = np.arange(n)[:, None] * ZC + np.arange(4 * ZC)[None, :]      # 每格往前多看 30 ms，共 40 ms
+        w = x[idx] * np.hanning(4 * ZC)
+        f = np.fft.rfft(w, 4096, axis=1)
+        r = np.fft.irfft(np.abs(f) ** 2, 4096, axis=1)
+        lo, hi = SR // 400, SR // 70
+        rw = np.fft.irfft(np.abs(np.fft.rfft(np.hanning(4 * ZC), 4096)) ** 2, 4096)   # 扣掉視窗本身造成的衰減（Praat 的做法）
+        norm = r[:, lo:hi] / (r[:, :1] + 1e-12) / (rw[lo:hi] / rw[0])
+        return norm.max(1) > 0.3                      # 實測：講話多在 0.3 以上，打字最高約 0.18
+
     def _match_level(self, out):
         """每 10 ms 讓輸出音量跟著輸入走：沒講話時輸入很小，模型亂生的雜音也會被壓下去"""
         start = (N - RET - LOOK) * ZC
@@ -148,8 +166,21 @@ class StreamVC:
         assert len(block) == BLOCK
         block, self.zi = ss.sosfilt(self.sos, block.astype(np.float64), zi=self.zi)
         level = 20 * np.log10(np.sqrt(np.mean(block ** 2)) + 1e-9)
-        self.noise_db += (level - self.noise_db) * (0.5 if level < self.noise_db else 0.01)
-        speaking = level > max(self.noise_db + 12, -75)
+        # 每 10 ms 一格看音量。講話會連續大聲很多格；打字、敲桌子只有很短的一兩下，不算講話
+        fdb = 20 * np.log10(np.sqrt(np.mean(block.reshape(-1, ZC) ** 2, 1)) + 1e-9)
+        voiced = self._voiced(block)
+        # 背景雜音：只用「沒有音高」的音框估（講話不會把它墊高），取最近 150 格中最安靜的 10%
+        # 麥克風沒聲音時會送出完全靜音，所以最低算到 -90 dB
+        quiet = np.maximum(fdb[~voiced], -90.0)
+        if len(quiet):
+            self.fbuf = np.concatenate([self.fbuf[len(quiet):], quiet])
+        self.noise_db = float(np.percentile(self.fbuf, 10))
+        thr = max(self.noise_db + 12, -75)
+        longest = 0
+        for loud in (fdb > thr) & voiced:
+            self.run = self.run + 1 if loud else 0
+            longest = max(longest, self.run)
+        speaking = longest >= self.min_speech_frames
         if speaking:
             self.hang = 4                                   # 講完再保持約 0.5 秒，不切掉字尾
             want = min(self.max_gain_db, max(0.0, self.target_db - level))
