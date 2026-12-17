@@ -32,6 +32,7 @@
 - **按住 V + F12** 或勾選開關即可開／關；可調變調（半音）
 - 可切換聲音：**習主席**（自己訓練的 RVC 模型）或 **女聲 kiki**（RVC 官方示範聲音，預設升 12 個半音），每個聲音各自記住變調
 - 自動音量（麥克風太小聲會自動放大）、自動判斷背景雜音、低頻濾波
+- **降噪**：變聲前先用 GTCRN 降噪模型濾掉鍵盤聲、背景雜音；只有「有音高」的聲音才會被當成講話，單獨打字不會被轉成怪聲
 - 「耳機聽自己的聲音」選項：開變聲時聽到變聲後的聲音，方便確認效果
 - RVC 延遲約 0.3 秒（RTX 4080 SUPER 上每 0.12 秒的聲音平均約 56 ms 轉完）；so-vits 約 0.6 秒
 - 模型載入中會先靜音，不會漏出原聲
@@ -121,12 +122,14 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "麥克風音樂�
 | 混音 | sounddevice 回呼中混音，各來源用 FIFO 緩衝（預填防斷音），平滑峰值限幅器 |
 | 全域快捷鍵 | 低階鍵盤掛鉤（`WH_KEYBOARD_LL`），只在按住 V 時攔截 F 鍵 |
 | 即時變聲 | 背景服務（[`voice/vc_server.py`](voice/vc_server.py)）透過本機 TCP 收發聲音；每 0.16 秒取新聲音＋0.8 秒前文轉換，SOLA 交叉淡化接合 — [`voice/realtime_vc.py`](voice/realtime_vc.py) |
+| 降噪與講話偵測 | 每 10 ms 用自相關判斷有沒有音高（70～400 Hz）＋音量，連續 30 ms 才開始轉換；轉換前用 [GTCRN](https://github.com/Xiaobin-Rong/gtcrn)（DNS3 權重，2.4 萬參數）在 16 kHz 降噪，GPU 上每段約 10 ms — [`voice/rvc/denoise/`](voice/rvc/denoise) |
 | RVC 即時轉換 | 支援 v1（256 維，HuBERT 第 9 層）與 v2（768 維）、40k／48k 模型；每 0.12 秒取新聲音＋1 秒前文；RMVPE 音高只算最後一小段並快取，HuBERT/RMVPE/生成器都用 fp16；特徵檢索用 torch 取最近 8 個中心（不需要 faiss） — [`voice/realtime_rvc.py`](voice/realtime_rvc.py) |
 | so-vits 模型 | so-vits-svc 4.0；內容編碼改用 transformers 版 ContentVec（第 9 層＋final_proj），不需要 fairseq / C++ 編譯器 |
 | 介面 | tkinter |
 
 ## 致謝與授權
 
+- 降噪模型（`voice/rvc/denoise/`）取自 [Xiaobin-Rong/gtcrn](https://github.com/Xiaobin-Rong/gtcrn)，MIT 授權，見 [`voice/rvc/denoise/LICENSE`](voice/rvc/denoise/LICENSE)
 - RVC 推論（`voice/rvc/`）取自 [RVC-Project/Retrieval-based-Voice-Conversion-WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)，MIT 授權，見 [`voice/rvc/LICENSE`](voice/rvc/LICENSE)
 - so-vits 變聲部分（`voice/`）修改自 [svc-develop-team/so-vits-svc](https://github.com/svc-develop-team/so-vits-svc) 4.0，MIT 授權，見 [`voice/LICENSE`](voice/LICENSE)
 - ContentVec：[auspicious3000/contentvec](https://github.com/auspicious3000/contentvec)、[lengyue233/content-vec-best](https://huggingface.co/lengyue233/content-vec-best)

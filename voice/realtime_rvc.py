@@ -28,6 +28,7 @@ for _n in ("numba", "matplotlib", "httpx", "urllib3", "transformers"):
 from transformers import HubertModel  # noqa: E402
 from infer.module.models import SynthesizerTrnMs256NSFsid, SynthesizerTrnMs768NSFsid  # noqa: E402
 from infer.rmvpe import RMVPE  # noqa: E402
+from denoise.gtcrn import GTCRN  # noqa: E402
 
 SR = 44100
 ZC = SR // 100            # 10 ms，RVC 的一個音框
@@ -68,6 +69,14 @@ class StreamVC:
         self.sid = torch.LongTensor([0]).to(self.dev)
         idx = os.path.join(RVC, index)
         self.index = torch.from_numpy(np.load(idx)).to(self.dev, dt) if os.path.exists(idx) else None
+        self.denoiser = None                    # 降噪（GTCRN，16 kHz）：講話時同時打字、背景雜音都先濾掉再轉換
+        dn = os.path.join(RVC, "denoise", "gtcrn_dns3.tar")
+        if os.path.exists(dn):
+            m = GTCRN().eval()
+            m.load_state_dict(torch.load(dn, map_location="cpu", weights_only=True)["model"])
+            self.denoiser = m.to(self.dev)
+            self.dn_win = torch.hann_window(512, device=self.dev).pow(0.5)
+        self.use_denoise = True
         self.index_rate = 0.5       # 0 = 只用自己的特徵；越高越像訓練資料的音色，但咬字可能變糊
         self.rms_mix = 0.25         # 輸出音量跟著輸入走的程度（和 RVC 官方即時版相同）：0＝完全跟輸入，1＝用模型自己的音量
         self.pitch = 0.0
@@ -100,6 +109,10 @@ class StreamVC:
         w = torch.from_numpy(wav).to(self.dev)
         w16 = AF.resample(w, SR, 16000)                         # N*160 個取樣
         p_len = w16.shape[0] // 160
+        self.w16 = None
+        if self.denoiser is not None and self.use_denoise:
+            w16 = self._denoise(w16)
+            self.w16 = w16
         if self.v1:
             hs = self.hubert(input_values=w16.to(dt)[None], output_hidden_states=True).hidden_states[9]
             feats = self.hubert.final_proj(hs)                  # (1, ~p_len/2, 256)
@@ -136,6 +149,14 @@ class StreamVC:
         out = AF.resample(out, self.tgt_sr, SR)
         return out.cpu().numpy()[:RET * ZC]
 
+    def _denoise(self, w16):
+        """GTCRN 降噪（因果模型，每次把約 1 秒的前文一起算，不需要保存狀態）"""
+        n = w16.shape[0]
+        spec = torch.view_as_real(torch.stft(w16.float(), 512, 256, 512, self.dn_win, return_complex=True))   # (F, T, 2)
+        enh = self.denoiser(spec[None])[0]
+        y = torch.istft(torch.view_as_complex(enh.contiguous()), 512, 256, 512, self.dn_win, length=n)
+        return y
+
     def _voiced(self, block):
         """每 10 ms 判斷有沒有音高（70～400 Hz 的週期性）。人聲有，鍵盤聲、風扇聲沒有。"""
         x = np.concatenate([self.vprev, block])
@@ -152,8 +173,12 @@ class StreamVC:
 
     def _match_level(self, out):
         """每 10 ms 讓輸出音量跟著輸入走：沒講話時輸入很小，模型亂生的雜音也會被壓下去"""
-        start = (N - RET - LOOK) * ZC
-        src = self.hist[start:start + RET * ZC].reshape(RET, ZC)
+        if self.w16 is not None:                               # 音量跟著降噪後的聲音走（敲鍵盤的瞬間不會跟著變大聲）
+            start = (N - RET - LOOK) * 160
+            src = self.w16[start:start + RET * 160].float().cpu().numpy().reshape(RET, 160)
+        else:
+            start = (N - RET - LOOK) * ZC
+            src = self.hist[start:start + RET * ZC].reshape(RET, ZC)
         dst = out[:RET * ZC].reshape(RET, ZC)
         r_in = np.sqrt(np.mean(src ** 2, 1)) + 1e-6
         r_out = np.sqrt(np.mean(dst ** 2, 1)) + 1e-6
